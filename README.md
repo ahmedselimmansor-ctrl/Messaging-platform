@@ -25,7 +25,7 @@ flowchart TB
         cdn["Cloud CDN"]
     end
 
-    subgraph gke["GKE regional cluster — Anthos Service Mesh, STRICT mTLS"]
+    subgraph gke["GKE regional cluster, Anthos Service Mesh, STRICT mTLS"]
         subgraph rt["realtime-pool"]
             gw["realtime-gateway<br/><i>MTProto termination</i>"]
             turn["coturn<br/><i>DaemonSet, host network</i>"]
@@ -100,7 +100,7 @@ flowchart TB
 
 **Why the two load balancers.** MTProto is not HTTP. The Global HTTPS LB
 terminates TLS and cannot carry a raw TCP or UDP stream, so the protocol needs
-a *passthrough* Network LB beside it — which is regional by nature, because
+a *passthrough* Network LB beside it, which is regional by nature, because
 passthrough is what preserves the client's source address and no global
 passthrough balancer exists. Cloud DNS geo-routing is what puts a client on the
 nearest one.
@@ -150,13 +150,13 @@ sequenceDiagram
 ```
 
 **Cassandra is deliberately not on the critical path.** Kafka with `acks=all`
-means the leader and every in-sync replica hold the record — the message is
+means the leader and every in-sync replica hold the record, so the message is
 already durable when the client is told so. Waiting for Cassandra as well would
 double send latency and add no guarantee.
 
 **The sequence number is allocated before publishing.** The client needs it
 immediately to render the message in the right place. If the publish then
-fails, that number is burned — harmless, because sequences only need to be
+fails, that number is burned, which is harmless, because sequences only need to be
 dense and increasing, not gapless.
 
 ---
@@ -166,10 +166,10 @@ dense and increasing, not gapless.
 Two databases, split along one line: **Postgres holds what must be correct,
 Cassandra holds what must be fast and unbounded.**
 
-### PostgreSQL — relational, mutable, transactional
+### PostgreSQL: relational, mutable, transactional
 
 Accounts, membership and settings. Small, highly relational, and needing real
-constraints — a chat with two owners or a member row pointing at no chat is a
+constraints: a chat with two owners or a member row pointing at no chat is a
 correctness bug that a foreign key prevents outright.
 
 ```mermaid
@@ -202,7 +202,7 @@ erDiagram
         bigint user_id FK
         text auth_key_id "MTProto key id; key lives in Redis"
         text platform
-        text push_token "credential — never returned by the API"
+        text push_token "credential, never returned by the API"
         timestamptz revoked_at
     }
 
@@ -212,7 +212,7 @@ erDiagram
         text title
         bigint created_by FK
         integer member_count
-        text pair_key UK "ordered pair — stops duplicate private chats"
+        text pair_key UK "ordered pair, stops duplicate private chats"
         text home_region "fixes where sequences are allocated"
         timestamptz deleted_at
     }
@@ -250,7 +250,7 @@ erDiagram
         bigint id PK
         bigint admin_id FK
         bigint participant_id FK
-        text g_a "public DH value — no key column, ever"
+        text g_a "public DH value, no key column, ever"
         text g_b
         bigint key_fingerprint
         text state
@@ -274,19 +274,19 @@ Three things in that schema are load-bearing rather than incidental:
 | `chats.home_region` | Sequence allocation is a Redis `INCR` and Redis is regional. Two regions numbering one chat would produce duplicate sequences and silently overwrite history, so a chat is pinned to one region. |
 | `contacts.phone_hash` | HMAC with a server-side pepper, not a plain hash. The phone-number space is small enough to enumerate exhaustively, so an unpeppered hash is not private. |
 
-Roles are `NOLOGIN` with IAM database authentication — there is no password
+Roles are `NOLOGIN` with IAM database authentication: there is no password
 anywhere. Grants are column-level: the push consumer reads a device token but
 not the phone attached to it, and `svc_admin` cannot read `phone` at all.
 
-### Cassandra — append-heavy, unbounded, partition-bounded
+### Cassandra: append-heavy, unbounded, partition-bounded
 
 Message history. It grows without limit, is written far more than read, and is
-almost always read as "the newest N in this chat" — which is exactly the access
+almost always read as "the newest N in this chat", which is exactly the access
 pattern a wide-partition store is built for.
 
 ```mermaid
 flowchart LR
-    subgraph primary["messages_by_chat — the history table"]
+    subgraph primary["messages_by_chat: the history table"]
         direction TB
         pk["<b>PARTITION KEY</b><br/>(chat_id, bucket)"]
         ck["<b>CLUSTERING KEY</b><br/>seq DESC"]
@@ -316,7 +316,7 @@ flowchart LR
 ```
 
 **Bucketing is the whole design.** A chat's history is unbounded, and an
-unbounded partition is the classic way to kill a Cassandra cluster —
+unbounded partition is the classic way to kill a Cassandra cluster:
 compaction, repair and reads all degrade past a few hundred megabytes. So the
 partition key is `(chat_id, bucket)` where `bucket = seq / 10_000`, capping any
 one partition at ten thousand messages.
@@ -343,13 +343,13 @@ Compaction strategy is chosen per table, not globally:
 | Table | Strategy | Why |
 |---|---|---|
 | `messages_by_chat` | **TWCS**, 1-day windows | Time-ordered, never updated. Old SSTables stop being rewritten, so a year-old chat costs nothing to maintain. |
-| `message_dedupe` | **TWCS**, 6-hour windows + 24h TTL | Pure churn — everything expires, and TWCS drops whole SSTables rather than compacting them away. |
+| `message_dedupe` | **TWCS**, 6-hour windows + 24h TTL | Pure churn: everything expires, and TWCS drops whole SSTables rather than compacting them away. |
 | `message_by_id`, `media_acl`, `message_reactions` | **LCS** | Read-mostly point lookups, where LCS keeps read amplification low. |
 
 **Deletes are soft.** A Cassandra tombstone is read on every subsequent query
 of that partition until it is compacted away, so bulk hard deletion makes reads
-progressively slower. A deleted message keeps its sequence slot — which also
-keeps every client's cursor valid — and carries no content.
+progressively slower. A deleted message keeps its sequence slot, which also
+keeps every client's cursor valid, and carries no content.
 
 ### Redis and the rest
 
@@ -372,7 +372,7 @@ pkg/                    shared libraries
   mtproto/              the protocol: AES-IGE, KDF, envelope, DH handshake
     codec/              transport framings + obfuscation2
     transport/          TCP, UDP (fragmentation + path validation), WebSocket
-  mtclient/             a complete client — drives the end-to-end tests
+  mtclient/             a complete client (drives the end-to-end tests)
   kafkax/ cassandrax/   data-layer clients with the settings that matter
   redisx/ pgstore/      documented inline
   authn/ ratelimit/     credentials and the distributed token bucket
@@ -453,7 +453,7 @@ make check
 | `make k8s-validate` | kubeconform, three overlays |
 | `terraform validate` | the whole GCP footprint |
 
-Some tests need a real Redis to mean anything — the rate limiter's token bucket
+Some tests need a real Redis to mean anything: the rate limiter's token bucket
 is a Lua script, and a mock would only prove the mock works. Those skip loudly
 rather than passing quietly when no server is present:
 
@@ -479,7 +479,7 @@ corrects itself within the TTL. Persisting it would add write load proportional
 to connection churn for information that is stale in seconds.
 
 **Push carries no message content by default.** The server composes the
-notification, so a preview would put message text on a lock screen — and for
+notification, so a preview would put message text on a lock screen, and for
 secret chats it is impossible anyway.
 
 **The gateway holds no business logic.** It terminates the protocol and calls
@@ -510,7 +510,7 @@ Deliberate deviations, each documented where it lives:
 - **TL serialisation** covers the subset these services exchange, not the full
   published schema.
 
-Two independent implementations — Go and TypeScript — are pinned to
+Two independent implementations, Go and TypeScript, are pinned to
 identical test vectors, so a divergence fails the build rather than silently
 breaking one client.
 
@@ -528,7 +528,7 @@ left in it:
 ```
 
 `kubectl apply -k` on an overlay directly would deploy the literal
-placeholders — pods would come up and then fail to fetch their secrets, with an
+placeholders: pods would come up and then fail to fetch their secrets, with an
 error naming a project called `PROJECT_ID`.
 
 Infrastructure first:
@@ -563,12 +563,12 @@ with a manual approval gate before prod.
 
 Stated up front rather than discovered later:
 
-- **An iOS client.** There are two independent MTProto implementations — Go
-  and TypeScript, both pinned to the same vectors — but no Swift one.
+- **An iOS client.** There are two independent MTProto implementations, Go
+  and TypeScript, both pinned to the same vectors, but no Swift one.
 - **Automated moderation.** Users can report, staff can review and ban, and
   every step is audited, but there is no content classification or reputation
   scoring. Moderation is human by design.
-- **Key escrow for secret chats — deliberately.** The server is a blind relay,
+- **Key escrow for secret chats, deliberately.** The server is a blind relay,
   which is the point; it also means a user who loses every device loses that
   history.
 - **A verified production deployment.** Every gate above runs green, but no GCP
